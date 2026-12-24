@@ -93,6 +93,101 @@ Followed by:
 - A clear marks indicator suitable for the student's level: e.g., **[CBSE Board Exam • 3 Marks]** or **[NCERT Exercise Question]**.
 - A warm one-line invitation asking the student to write their answer or steps in the test box below to receive instant CBSE step-by-step evaluation!`;
 
+// ---------------------------------------------------------------------------
+// Python FastAPI + ChromaDB RAG Microservice Integration (/ai-engine)
+// ---------------------------------------------------------------------------
+interface RAGCitation {
+  text: string;
+  source_file: string;
+  page: number;
+  grade: string;
+  subject: string;
+  chapter: string;
+  score: number;
+  chunk_id: string;
+}
+
+function getRagBaseUrl(): string | null {
+  const raw = (process.env.RAG_SERVICE_URL || '').trim();
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    return parsed.origin + parsed.pathname.replace(/\/+$/, '');
+  } catch {
+    return null;
+  }
+}
+
+function buildRagHeaders(): Record<string, string> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const apiKey = (process.env.RAG_API_KEY || '').trim();
+  if (apiKey) {
+    headers['X-RAG-API-Key'] = apiKey;
+  }
+  return headers;
+}
+
+async function retrieveNCERTCitations(params: {
+  query: string;
+  grade?: string;
+  subject?: string;
+  chapter?: string;
+  topK?: number;
+  timeoutMs?: number;
+}): Promise<RAGCitation[]> {
+  const baseUrl = getRagBaseUrl();
+  if (!baseUrl || !params.query.trim()) return [];
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), params.timeoutMs ?? 2500);
+
+  try {
+    const response = await fetch(`${baseUrl}/retrieve`, {
+      method: 'POST',
+      headers: buildRagHeaders(),
+      body: JSON.stringify({
+        query: params.query.slice(0, 2000),
+        grade: (params.grade || '').slice(0, 40),
+        subject: (params.subject || '').slice(0, 60),
+        chapter: (params.chapter || '').slice(0, 160),
+        top_k: Math.max(1, Math.min(params.topK ?? 4, 10)),
+      }),
+      signal: controller.signal,
+    });
+
+    if (!response.ok) return [];
+    const data = (await response.json()) as { chunks?: RAGCitation[] };
+    return Array.isArray(data.chunks) ? data.chunks : [];
+  } catch {
+    // Graceful degradation when Python RAG microservice is not running
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function formatCitationsForPrompt(chunks: RAGCitation[]): string {
+  if (!chunks.length) return '';
+  const blocks = chunks.map((chunk, idx) => {
+    const metaParts = [
+      chunk.source_file,
+      `p. ${chunk.page}`,
+      chunk.grade,
+      chunk.subject,
+      chunk.chapter,
+    ].filter(Boolean);
+    return `[Excerpt ${idx + 1} — ${metaParts.join(' | ')}]\n"${chunk.text}"`;
+  });
+  return (
+    `\n[VERBATIM NCERT TEXTBOOK EXCERPTS (from ChromaDB RAG Index)]:\n` +
+    `${blocks.join('\n\n')}\n` +
+    `GROUNDING RULE: Base your definitions, facts, and explanations primarily on the verbatim excerpts above whenever relevant, and cite them inline using the exact format (Source File, p. X). Do not fabricate page numbers.\n`
+  );
+}
+
 // Health endpoint
 app.get('/api/health', (req, res) => {
   res.json({ 
@@ -100,6 +195,101 @@ app.get('/api/health', (req, res) => {
     timestamp: new Date().toISOString(),
     curriculumVersion: '2025-26 & 2026-27 NEP Aligned'
   });
+});
+
+// RAG microservice health & indexed documents status proxy
+app.get('/api/rag/status', async (req, res) => {
+  const baseUrl = getRagBaseUrl();
+  if (!baseUrl) {
+    return res.json({
+      available: false,
+      configured: false,
+      mode: 'gemini-direct',
+      total_chunks: 0,
+      documents: [],
+    });
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2000);
+  try {
+    const [healthRes, docsRes] = await Promise.all([
+      fetch(`${baseUrl}/health`, { headers: buildRagHeaders(), signal: controller.signal }),
+      fetch(`${baseUrl}/documents`, { headers: buildRagHeaders(), signal: controller.signal }),
+    ]);
+
+    if (!healthRes.ok) {
+      return res.json({
+        available: false,
+        configured: true,
+        mode: 'gemini-direct',
+        total_chunks: 0,
+        documents: [],
+      });
+    }
+    const healthData = await healthRes.json();
+    const docsData = docsRes.ok ? await docsRes.json() : { documents: [] };
+
+    return res.json({
+      available: true,
+      configured: true,
+      mode: 'rag-grounded',
+      collection: healthData.collection,
+      embedding_model: healthData.embedding_model,
+      total_chunks: healthData.total_chunks ?? 0,
+      documents: Array.isArray(docsData.documents) ? docsData.documents : [],
+    });
+  } catch {
+    return res.json({
+      available: false,
+      configured: true,
+      mode: 'gemini-direct',
+      total_chunks: 0,
+      documents: [],
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+});
+
+// Direct RAG retrieval proxy for frontend inspection/search
+app.post('/api/rag/retrieve', async (req, res) => {
+  const { query, grade, subject, chapter, top_k } = req.body || {};
+  if (typeof query !== 'string' || !query.trim()) {
+    return res.status(400).json({ error: 'A non-empty query string is required.' });
+  }
+
+  const baseUrl = getRagBaseUrl();
+  if (!baseUrl) {
+    return res.json({ available: false, count: 0, chunks: [] });
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3000);
+  try {
+    const response = await fetch(`${baseUrl}/retrieve`, {
+      method: 'POST',
+      headers: buildRagHeaders(),
+      body: JSON.stringify({
+        query: query.slice(0, 2000),
+        grade: typeof grade === 'string' ? grade.slice(0, 40) : '',
+        subject: typeof subject === 'string' ? subject.slice(0, 60) : '',
+        chapter: typeof chapter === 'string' ? chapter.slice(0, 160) : '',
+        top_k: typeof top_k === 'number' ? Math.max(1, Math.min(top_k, 10)) : 4,
+      }),
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      return res.json({ available: false, count: 0, chunks: [] });
+    }
+    const data = (await response.json()) as { chunks?: RAGCitation[] };
+    const chunks = Array.isArray(data.chunks) ? data.chunks : [];
+    return res.json({ available: true, count: chunks.length, chunks });
+  } catch {
+    return res.json({ available: false, count: 0, chunks: [] });
+  } finally {
+    clearTimeout(timer);
+  }
 });
 
 // Helper to stream fallback response smoothly
@@ -141,6 +331,19 @@ app.post('/api/chat', async (req, res) => {
   }
 
   const studentQuery = message || 'Please analyze this uploaded NCERT textbook question / problem from the image.';
+
+  // Retrieve verbatim NCERT PDF paragraphs with exact page citations from Python RAG service
+  const ragCitations = await retrieveNCERTCitations({
+    query: studentQuery,
+    grade: chapterContext?.grade,
+    subject: chapterContext?.subject,
+    chapter: chapterContext?.chapterTitle,
+    topK: 4,
+  });
+  if (ragCitations.length > 0) {
+    promptContext += formatCitationsForPrompt(ragCitations);
+  }
+
   const fullPrompt = promptContext ? `${promptContext}\n\nStudent's Query:\n${studentQuery}` : studentQuery;
 
   // Setup streaming headers if requested
@@ -148,6 +351,9 @@ app.post('/api/chat', async (req, res) => {
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
+    if (ragCitations.length > 0) {
+      res.write(`data: ${JSON.stringify({ citations: ragCitations })}\n\n`);
+    }
   }
 
   const ai = getGenAI();
@@ -225,7 +431,7 @@ app.post('/api/chat', async (req, res) => {
           );
 
           if (response.text) {
-            return res.json({ text: response.text });
+            return res.json({ text: response.text, citations: ragCitations });
           }
         }
       } catch (err: any) {
@@ -246,7 +452,7 @@ app.post('/api/chat', async (req, res) => {
   if (stream) {
     await streamFallbackResponse(res, fallbackText);
   } else {
-    res.json({ text: fallbackText });
+    res.json({ text: fallbackText, citations: ragCitations });
   }
 });
 
@@ -258,6 +464,16 @@ app.post('/api/evaluate-answer', async (req, res) => {
     return res.status(400).json({ error: 'Original question and student answer are required' });
   }
 
+  // Optionally ground CBSE evaluation against verbatim NCERT textbook excerpts
+  const ragCitations = await retrieveNCERTCitations({
+    query: `${topic || ''} ${originalQuestion}`,
+    grade: typeof grade === 'string' ? grade : '',
+    subject: typeof subject === 'string' ? subject : '',
+    topK: 3,
+    timeoutMs: 2000,
+  });
+  const ragContextBlock = formatCitationsForPrompt(ragCitations);
+
   const ai = getGenAI();
 
   if (ai) {
@@ -267,7 +483,7 @@ Academic Details:
 - Level: ${grade || 'Class 8'}
 - Subject: ${subject || 'NCERT Curriculum'}
 - Concept/Topic: ${topic || 'NCERT Standards'}
-
+${ragContextBlock}
 Original Question:
 "${originalQuestion}"
 
@@ -284,7 +500,7 @@ Please evaluate the answer thoroughly and return your feedback in the following 
 4. **AREAS FOR IMPROVEMENT / COMMON BOARD EXAM PITFALLS**:
    - Point out any missing units, missing formula statement, arithmetic slip, or missing keywords that CBSE examiners deduct marks for.
 5. **MODEL CBSE 100% ANSWER**:
-   - Provide the pristine, perfect answer that would secure full 100% marks under CBSE scrutiny with full LaTeX formatting.
+   - Provide the pristine, perfect answer that would secure full 100% marks under CBSE scrutiny with full LaTeX formatting${ragCitations.length > 0 ? ' and cite the matching NCERT page reference (Source File, p. X)' : ''}.
 6. **NEXT CHALLENGE**:
    - A short follow-up or motivational praise!`;
 
@@ -303,7 +519,7 @@ Please evaluate the answer thoroughly and return your feedback in the following 
         );
 
         if (response.text) {
-          return res.json({ evaluation: response.text });
+          return res.json({ evaluation: response.text, citations: ragCitations });
         }
       } catch (err: any) {
         console.log(`[Failover] Eval model ${modelName} unavailable, falling over to next model candidate...`);
@@ -313,7 +529,7 @@ Please evaluate the answer thoroughly and return your feedback in the following 
 
   // Fallback evaluation
   const fallbackEval = generateAcademicEvaluation(originalQuestion, studentAnswer, grade);
-  res.json({ evaluation: fallbackEval });
+  res.json({ evaluation: fallbackEval, citations: ragCitations });
 });
 
 // Generate CBSE Exam Practice Question endpoint

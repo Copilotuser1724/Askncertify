@@ -9,7 +9,7 @@ import { TestEvaluatorModal } from './components/TestEvaluatorModal';
 import { CustomNotesModal } from './components/CustomNotesModal';
 import { ChapterNotesModal } from './components/ChapterNotesModal';
 import { ExamPrepView } from './components/ExamPrepView';
-import { ClassGrade, SubjectName, NCERTChapter, ChatMessage, ActiveAppPage } from './types';
+import { ClassGrade, SubjectName, NCERTChapter, ChatMessage, ActiveAppPage, RAGCitation } from './types';
 import { DEFAULT_NCERT_CHAPTERS } from './data/ncertCurriculum';
 import { isSubjectMatch } from './utils/subjectMatcher';
 import { ThemeProvider, useTheme } from './context/ThemeContext';
@@ -210,6 +210,7 @@ function AppContent() {
 
     const assistantMessageId = `assistant-${Date.now()}`;
     let accumulatedContent = '';
+    let accumulatedCitations: RAGCitation[] = [];
 
     try {
       const response = await fetch('/api/chat', {
@@ -273,6 +274,16 @@ function AppContent() {
               if (dataStr === '[DONE]') continue;
               try {
                 const parsed = JSON.parse(dataStr);
+                if (Array.isArray(parsed.citations)) {
+                  accumulatedCitations = parsed.citations;
+                  setMessages((prev) =>
+                    prev.map((msg) =>
+                      msg.id === assistantMessageId
+                        ? { ...msg, citations: accumulatedCitations }
+                        : msg
+                    )
+                  );
+                }
                 if (parsed.text) {
                   accumulatedContent += parsed.text;
                 }
@@ -289,7 +300,11 @@ function AppContent() {
             setMessages((prev) =>
               prev.map((msg) =>
                 msg.id === assistantMessageId
-                  ? { ...msg, content: accumulatedContent }
+                  ? {
+                      ...msg,
+                      content: accumulatedContent,
+                      ...(accumulatedCitations.length > 0 ? { citations: accumulatedCitations } : {}),
+                    }
                   : msg
               )
             );
@@ -304,6 +319,9 @@ function AppContent() {
           if (dataStr !== '[DONE]') {
             try {
               const parsed = JSON.parse(dataStr);
+              if (Array.isArray(parsed.citations)) {
+                accumulatedCitations = parsed.citations;
+              }
               if (parsed.text) accumulatedContent += parsed.text;
             } catch {
               accumulatedContent += dataStr;

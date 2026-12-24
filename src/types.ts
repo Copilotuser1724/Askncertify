@@ -45,12 +45,24 @@ export interface NCERTChapter {
   isCustom?: boolean;
 }
 
+export interface RAGCitation {
+  text: string;
+  source_file: string;
+  page: number;
+  grade?: string;
+  subject?: string;
+  chapter?: string;
+  score: number;
+  chunk_id: string;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant' | 'system';
   content: string;
   timestamp: number;
   image?: string; // base64 data url if multimodal question
+  citations?: RAGCitation[]; // verbatim NCERT PDF excerpts from ChromaDB RAG
   chapterContext?: {
     grade: string;
     subject: string;

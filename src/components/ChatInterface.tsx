@@ -16,7 +16,9 @@ import {
   CheckCircle,
   HelpCircle,
   Camera,
-  Zap
+  Zap,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
 import { ChatMessage, NCERTChapter, ClassGrade, SubjectName } from '../types';
 import { MathMarkdown } from './MathMarkdown';
@@ -54,6 +56,7 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
   const [inputText, setInputText] = useState('');
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
+  const [expandedCitations, setExpandedCitations] = useState<Record<string, boolean>>({});
   const fileInputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -503,6 +506,78 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
                   ) : (
                     <div>
                       <MathMarkdown content={msg.content} isDark={isDark} />
+
+                      {/* Verbatim NCERT PDF Citations from Python ChromaDB RAG */}
+                      {msg.citations && msg.citations.length > 0 && (
+                        <div className={`mt-3 rounded-xl border p-2.5 text-xs ${
+                          isDark
+                            ? 'bg-slate-950/70 border-slate-800 text-slate-200'
+                            : 'bg-amber-50/60 border-amber-200 text-slate-800'
+                        }`}>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedCitations((prev) => ({
+                                ...prev,
+                                [msg.id]: !prev[msg.id],
+                              }))
+                            }
+                            className="w-full flex items-center justify-between gap-2 text-left font-semibold cursor-pointer"
+                          >
+                            <span className="flex items-center gap-1.5 flex-wrap">
+                              <BookOpen className={`w-3.5 h-3.5 shrink-0 ${isDark ? 'text-amber-400' : 'text-amber-700'}`} />
+                              <span>NCERT Sources ({msg.citations.length})</span>
+                              {msg.citations.map((c, idx) => (
+                                <span
+                                  key={c.chunk_id || idx}
+                                  className={`px-1.5 py-0.5 rounded text-[10px] font-medium border ${
+                                    isDark
+                                      ? 'bg-slate-900 border-slate-700 text-amber-300'
+                                      : 'bg-white border-amber-300 text-amber-900'
+                                  }`}
+                                >
+                                  {c.source_file}, p. {c.page}
+                                </span>
+                              ))}
+                            </span>
+                            {expandedCitations[msg.id] ? (
+                              <ChevronUp className="w-3.5 h-3.5 shrink-0 opacity-70" />
+                            ) : (
+                              <ChevronDown className="w-3.5 h-3.5 shrink-0 opacity-70" />
+                            )}
+                          </button>
+
+                          {expandedCitations[msg.id] && (
+                            <div className={`mt-2.5 space-y-2 pt-2 border-t ${
+                              isDark ? 'border-slate-800' : 'border-amber-200/70'
+                            }`}>
+                              {msg.citations.map((c, idx) => (
+                                <div
+                                  key={c.chunk_id || idx}
+                                  className={`rounded-lg p-2.5 border text-[11px] leading-relaxed ${
+                                    isDark
+                                      ? 'bg-slate-900/90 border-slate-800 text-slate-300'
+                                      : 'bg-white border-amber-200/80 text-slate-700'
+                                  }`}
+                                >
+                                  <div className="flex items-center justify-between gap-2 mb-1 font-semibold">
+                                    <span className={isDark ? 'text-amber-300' : 'text-amber-900'}>
+                                      {c.source_file} — Page {c.page}
+                                      {c.chapter ? ` • ${c.chapter}` : ''}
+                                    </span>
+                                    <span className="text-[10px] opacity-75">
+                                      {Math.round(c.score * 100)}% match
+                                    </span>
+                                  </div>
+                                  <blockquote className="italic opacity-90 whitespace-pre-wrap">
+                                    “{c.text}”
+                                  </blockquote>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
                       
                       {/* Integrated Socratic Test Box if question detected */}
                       {socraticQuestion && (

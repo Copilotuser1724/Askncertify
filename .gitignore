@@ -6,3 +6,12 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Python RAG microservice
+ai-engine/.venv/
+ai-engine/__pycache__/
+**/__pycache__/
+*.pyc
+ai-engine/chroma_db/
+ai-engine/data/pdfs/*.pdf
+

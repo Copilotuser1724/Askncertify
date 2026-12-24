@@ -1,6 +1,6 @@
 {
   "name": "Askncertify",
-  "description": "Askncertify is the official NCERT & CBSE academic learning platform updated for the latest NEP & NCF curriculum standards (Classes 6 to 12). Features verbatim textbook curriculum, chapter-wise revision notes, step-by-step math and science derivations, formula bank, and board examination evaluator.",
+  "description": "Askncertify is an independent NCERT & CBSE academic learning platform updated for the latest NEP & NCF curriculum standards (Classes 6 to 12). Features verbatim textbook curriculum, chapter-wise revision notes, step-by-step math and science derivations, formula bank, and board examination evaluator.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
